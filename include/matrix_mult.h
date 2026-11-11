@@ -609,6 +609,245 @@ inline void multiplyTiledAVX256PaddedOMP(const double* A, const double* B, doubl
 }
 
 /**
+ * @brief 2D Register-Tiled (4x8) AVX-256 micro-kernel on padded matrices.
+ *
+ * Keeps a 4x8 submatrix of C resident in 8 YMM accumulator registers across the K loop,
+ * unrolling K by 2 to pipeline Zen 2's dual FMA execution ports. Zero stores to C in inner loop.
+ */
+__attribute__((noinline))
+inline void multiplyTiledAVX256_2DReg_KernelPadded(const double* A_pad, const double* B_pad, double* C_pad,
+                                                   size_t M_pad, size_t N_pad, size_t K_pad) {
+    constexpr size_t BLOCK = 32;
+    std::memset(C_pad, 0, sizeof(double) * M_pad * N_pad);
+
+    for (size_t i0 = 0; i0 < M_pad; i0 += BLOCK) {
+        for (size_t j0 = 0; j0 < N_pad; j0 += BLOCK) {
+            for (size_t k0 = 0; k0 < K_pad; k0 += BLOCK) {
+                for (size_t i = i0; i < i0 + BLOCK; i += 4) {
+                    for (size_t j = j0; j < j0 + BLOCK; j += 8) {
+                        __m256d c00 = _mm256_loadu_pd(&C_pad[(i + 0) * N_pad + j + 0]);
+                        __m256d c01 = _mm256_loadu_pd(&C_pad[(i + 0) * N_pad + j + 4]);
+                        __m256d c10 = _mm256_loadu_pd(&C_pad[(i + 1) * N_pad + j + 0]);
+                        __m256d c11 = _mm256_loadu_pd(&C_pad[(i + 1) * N_pad + j + 4]);
+                        __m256d c20 = _mm256_loadu_pd(&C_pad[(i + 2) * N_pad + j + 0]);
+                        __m256d c21 = _mm256_loadu_pd(&C_pad[(i + 2) * N_pad + j + 4]);
+                        __m256d c30 = _mm256_loadu_pd(&C_pad[(i + 3) * N_pad + j + 0]);
+                        __m256d c31 = _mm256_loadu_pd(&C_pad[(i + 3) * N_pad + j + 4]);
+
+                        for (size_t k = k0; k < k0 + BLOCK; k += 2) {
+                            __m256d b0_0 = _mm256_loadu_pd(&B_pad[(k + 0) * N_pad + j + 0]);
+                            __m256d b0_1 = _mm256_loadu_pd(&B_pad[(k + 0) * N_pad + j + 4]);
+
+                            __m256d a0_0 = _mm256_set1_pd(A_pad[(i + 0) * K_pad + k + 0]);
+                            c00 = _mm256_fmadd_pd(a0_0, b0_0, c00);
+                            c01 = _mm256_fmadd_pd(a0_0, b0_1, c01);
+
+                            __m256d a1_0 = _mm256_set1_pd(A_pad[(i + 1) * K_pad + k + 0]);
+                            c10 = _mm256_fmadd_pd(a1_0, b0_0, c10);
+                            c11 = _mm256_fmadd_pd(a1_0, b0_1, c11);
+
+                            __m256d a2_0 = _mm256_set1_pd(A_pad[(i + 2) * K_pad + k + 0]);
+                            c20 = _mm256_fmadd_pd(a2_0, b0_0, c20);
+                            c21 = _mm256_fmadd_pd(a2_0, b0_1, c21);
+
+                            __m256d a3_0 = _mm256_set1_pd(A_pad[(i + 3) * K_pad + k + 0]);
+                            c30 = _mm256_fmadd_pd(a3_0, b0_0, c30);
+                            c31 = _mm256_fmadd_pd(a3_0, b0_1, c31);
+
+                            __m256d b1_0 = _mm256_loadu_pd(&B_pad[(k + 1) * N_pad + j + 0]);
+                            __m256d b1_1 = _mm256_loadu_pd(&B_pad[(k + 1) * N_pad + j + 4]);
+
+                            __m256d a0_1 = _mm256_set1_pd(A_pad[(i + 0) * K_pad + k + 1]);
+                            c00 = _mm256_fmadd_pd(a0_1, b1_0, c00);
+                            c01 = _mm256_fmadd_pd(a0_1, b1_1, c01);
+
+                            __m256d a1_1 = _mm256_set1_pd(A_pad[(i + 1) * K_pad + k + 1]);
+                            c10 = _mm256_fmadd_pd(a1_1, b1_0, c10);
+                            c11 = _mm256_fmadd_pd(a1_1, b1_1, c11);
+
+                            __m256d a2_1 = _mm256_set1_pd(A_pad[(i + 2) * K_pad + k + 1]);
+                            c20 = _mm256_fmadd_pd(a2_1, b1_0, c20);
+                            c21 = _mm256_fmadd_pd(a2_1, b1_1, c21);
+
+                            __m256d a3_1 = _mm256_set1_pd(A_pad[(i + 3) * K_pad + k + 1]);
+                            c30 = _mm256_fmadd_pd(a3_1, b1_0, c30);
+                            c31 = _mm256_fmadd_pd(a3_1, b1_1, c31);
+                        }
+
+                        _mm256_storeu_pd(&C_pad[(i + 0) * N_pad + j + 0], c00);
+                        _mm256_storeu_pd(&C_pad[(i + 0) * N_pad + j + 4], c01);
+                        _mm256_storeu_pd(&C_pad[(i + 1) * N_pad + j + 0], c10);
+                        _mm256_storeu_pd(&C_pad[(i + 1) * N_pad + j + 4], c11);
+                        _mm256_storeu_pd(&C_pad[(i + 2) * N_pad + j + 0], c20);
+                        _mm256_storeu_pd(&C_pad[(i + 2) * N_pad + j + 4], c21);
+                        _mm256_storeu_pd(&C_pad[(i + 3) * N_pad + j + 0], c30);
+                        _mm256_storeu_pd(&C_pad[(i + 3) * N_pad + j + 4], c31);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @brief Multi-threaded 2D Register-Tiled (4x8) AVX-256 micro-kernel on padded matrices.
+ */
+__attribute__((noinline))
+inline void multiplyTiledAVX256OMP_2DReg_KernelPadded(const double* A_pad, const double* B_pad, double* C_pad,
+                                                      size_t M_pad, size_t N_pad, size_t K_pad) {
+    constexpr size_t BLOCK = 32;
+    std::memset(C_pad, 0, sizeof(double) * M_pad * N_pad);
+
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (size_t i0 = 0; i0 < M_pad; i0 += BLOCK) {
+        for (size_t j0 = 0; j0 < N_pad; j0 += BLOCK) {
+            for (size_t k0 = 0; k0 < K_pad; k0 += BLOCK) {
+                for (size_t i = i0; i < i0 + BLOCK; i += 4) {
+                    for (size_t j = j0; j < j0 + BLOCK; j += 8) {
+                        __m256d c00 = _mm256_loadu_pd(&C_pad[(i + 0) * N_pad + j + 0]);
+                        __m256d c01 = _mm256_loadu_pd(&C_pad[(i + 0) * N_pad + j + 4]);
+                        __m256d c10 = _mm256_loadu_pd(&C_pad[(i + 1) * N_pad + j + 0]);
+                        __m256d c11 = _mm256_loadu_pd(&C_pad[(i + 1) * N_pad + j + 4]);
+                        __m256d c20 = _mm256_loadu_pd(&C_pad[(i + 2) * N_pad + j + 0]);
+                        __m256d c21 = _mm256_loadu_pd(&C_pad[(i + 2) * N_pad + j + 4]);
+                        __m256d c30 = _mm256_loadu_pd(&C_pad[(i + 3) * N_pad + j + 0]);
+                        __m256d c31 = _mm256_loadu_pd(&C_pad[(i + 3) * N_pad + j + 4]);
+
+                        for (size_t k = k0; k < k0 + BLOCK; k += 2) {
+                            __m256d b0_0 = _mm256_loadu_pd(&B_pad[(k + 0) * N_pad + j + 0]);
+                            __m256d b0_1 = _mm256_loadu_pd(&B_pad[(k + 0) * N_pad + j + 4]);
+
+                            __m256d a0_0 = _mm256_set1_pd(A_pad[(i + 0) * K_pad + k + 0]);
+                            c00 = _mm256_fmadd_pd(a0_0, b0_0, c00);
+                            c01 = _mm256_fmadd_pd(a0_0, b0_1, c01);
+
+                            __m256d a1_0 = _mm256_set1_pd(A_pad[(i + 1) * K_pad + k + 0]);
+                            c10 = _mm256_fmadd_pd(a1_0, b0_0, c10);
+                            c11 = _mm256_fmadd_pd(a1_0, b0_1, c11);
+
+                            __m256d a2_0 = _mm256_set1_pd(A_pad[(i + 2) * K_pad + k + 0]);
+                            c20 = _mm256_fmadd_pd(a2_0, b0_0, c20);
+                            c21 = _mm256_fmadd_pd(a2_0, b0_1, c21);
+
+                            __m256d a3_0 = _mm256_set1_pd(A_pad[(i + 3) * K_pad + k + 0]);
+                            c30 = _mm256_fmadd_pd(a3_0, b0_0, c30);
+                            c31 = _mm256_fmadd_pd(a3_0, b0_1, c31);
+
+                            __m256d b1_0 = _mm256_loadu_pd(&B_pad[(k + 1) * N_pad + j + 0]);
+                            __m256d b1_1 = _mm256_loadu_pd(&B_pad[(k + 1) * N_pad + j + 4]);
+
+                            __m256d a0_1 = _mm256_set1_pd(A_pad[(i + 0) * K_pad + k + 1]);
+                            c00 = _mm256_fmadd_pd(a0_1, b1_0, c00);
+                            c01 = _mm256_fmadd_pd(a0_1, b1_1, c01);
+
+                            __m256d a1_1 = _mm256_set1_pd(A_pad[(i + 1) * K_pad + k + 1]);
+                            c10 = _mm256_fmadd_pd(a1_1, b1_0, c10);
+                            c11 = _mm256_fmadd_pd(a1_1, b1_1, c11);
+
+                            __m256d a2_1 = _mm256_set1_pd(A_pad[(i + 2) * K_pad + k + 1]);
+                            c20 = _mm256_fmadd_pd(a2_1, b1_0, c20);
+                            c21 = _mm256_fmadd_pd(a2_1, b1_1, c21);
+
+                            __m256d a3_1 = _mm256_set1_pd(A_pad[(i + 3) * K_pad + k + 1]);
+                            c30 = _mm256_fmadd_pd(a3_1, b1_0, c30);
+                            c31 = _mm256_fmadd_pd(a3_1, b1_1, c31);
+                        }
+
+                        _mm256_storeu_pd(&C_pad[(i + 0) * N_pad + j + 0], c00);
+                        _mm256_storeu_pd(&C_pad[(i + 0) * N_pad + j + 4], c01);
+                        _mm256_storeu_pd(&C_pad[(i + 1) * N_pad + j + 0], c10);
+                        _mm256_storeu_pd(&C_pad[(i + 1) * N_pad + j + 4], c11);
+                        _mm256_storeu_pd(&C_pad[(i + 2) * N_pad + j + 0], c20);
+                        _mm256_storeu_pd(&C_pad[(i + 2) * N_pad + j + 4], c21);
+                        _mm256_storeu_pd(&C_pad[(i + 3) * N_pad + j + 0], c30);
+                        _mm256_storeu_pd(&C_pad[(i + 3) * N_pad + j + 4], c31);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * @brief End-to-End single-threaded 2D Register-Tiled AVX-256 multiplication with zero-padding.
+ */
+__attribute__((noinline))
+inline void multiplyTiledAVX256Padded_2DReg(const double* A, const double* B, double* C,
+                                            size_t M, size_t N, size_t K) {
+    if (!validateMatrixArgs(A, B, C, M, N, K)) {
+        return;
+    }
+
+    if (M % 32 == 0 && N % 32 == 0 && K % 32 == 0) {
+        multiplyTiledAVX256_2DReg_KernelPadded(A, B, C, M, N, K);
+        return;
+    }
+
+    size_t M_pad = roundUpToMultiple(M, 32);
+    size_t N_pad = roundUpToMultiple(N, 32);
+    size_t K_pad = roundUpToMultiple(K, 32);
+
+    auto A_pad = std::make_unique<double[]>(M_pad * K_pad);
+    auto B_pad = std::make_unique<double[]>(K_pad * N_pad);
+    auto C_pad = std::make_unique<double[]>(M_pad * N_pad);
+
+    for (size_t i = 0; i < M; ++i) {
+        std::memcpy(&A_pad[i * K_pad], &A[i * K], sizeof(double) * K);
+    }
+
+    for (size_t k = 0; k < K; ++k) {
+        std::memcpy(&B_pad[k * N_pad], &B[k * N], sizeof(double) * N);
+    }
+
+    multiplyTiledAVX256_2DReg_KernelPadded(A_pad.get(), B_pad.get(), C_pad.get(), M_pad, N_pad, K_pad);
+
+    for (size_t i = 0; i < M; ++i) {
+        std::memcpy(&C[i * N], &C_pad[i * N_pad], sizeof(double) * N);
+    }
+}
+
+/**
+ * @brief End-to-End parallel 2D Register-Tiled AVX-256 multiplication with zero-padding.
+ */
+__attribute__((noinline))
+inline void multiplyTiledAVX256PaddedOMP_2DReg(const double* A, const double* B, double* C,
+                                              size_t M, size_t N, size_t K) {
+    if (!validateMatrixArgs(A, B, C, M, N, K)) {
+        return;
+    }
+
+    if (M % 32 == 0 && N % 32 == 0 && K % 32 == 0) {
+        multiplyTiledAVX256OMP_2DReg_KernelPadded(A, B, C, M, N, K);
+        return;
+    }
+
+    size_t M_pad = roundUpToMultiple(M, 32);
+    size_t N_pad = roundUpToMultiple(N, 32);
+    size_t K_pad = roundUpToMultiple(K, 32);
+
+    auto A_pad = std::make_unique<double[]>(M_pad * K_pad);
+    auto B_pad = std::make_unique<double[]>(K_pad * N_pad);
+    auto C_pad = std::make_unique<double[]>(M_pad * N_pad);
+
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < M; ++i) {
+        std::memcpy(&A_pad[i * K_pad], &A[i * K], sizeof(double) * K);
+    }
+
+    #pragma omp parallel for schedule(static)
+    for (size_t k = 0; k < K; ++k) {
+        std::memcpy(&B_pad[k * N_pad], &B[k * N], sizeof(double) * N);
+    }
+
+    multiplyTiledAVX256OMP_2DReg_KernelPadded(A_pad.get(), B_pad.get(), C_pad.get(), M_pad, N_pad, K_pad);
+
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < M; ++i) {
+        std::memcpy(&C[i * N], &C_pad[i * N_pad], sizeof(double) * N);
+    }
+}
+
+/**
  * @brief Compares two matrices element-wise within a floating-point tolerance.
  *
  * @param ref Expected matrix data.

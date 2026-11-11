@@ -1,23 +1,10 @@
+#include <gtest/gtest.h>
 #include "matrix_mult.h"
-#include <iostream>
 #include <vector>
-#include <functional>
 #include <string>
-#include <cassert>
+#include <functional>
 
-// Test counters
-static int g_tests_run = 0;
-static int g_tests_passed = 0;
-
-#define TEST_ASSERT(cond, msg) do { \
-    g_tests_run++; \
-    if (cond) { \
-        g_tests_passed++; \
-    } else { \
-        std::cerr << "  [FAIL] " << msg << " (" << __FILE__ << ":" << __LINE__ << ")\n"; \
-    } \
-} while (0)
-
+// Signature for all GEMM implementations
 using GemmFunc = std::function<void(const double*, const double*, double*, size_t, size_t, size_t)>;
 
 struct Variant {
@@ -25,6 +12,7 @@ struct Variant {
     GemmFunc func;
 };
 
+// All implementations to test
 static const std::vector<Variant> g_variants = {
     {"multiplyNaive",               multiplyNaive},
     {"multiplyAVX256",              multiplyAVX256},
@@ -33,85 +21,122 @@ static const std::vector<Variant> g_variants = {
     {"multiplyTiledAVX256OMP",      multiplyTiledAVX256OMP},
     {"multiplyTiledAVX256_4x",      multiplyTiledAVX256_4x},
     {"multiplyTiledAVX256OMP_4x",   multiplyTiledAVX256OMP_4x},
-    {"multiplyTiledAVX256Padded",    multiplyTiledAVX256Padded},
-    {"multiplyTiledAVX256PaddedOMP", multiplyTiledAVX256PaddedOMP}
+    {"multiplyTiledAVX256Padded",       multiplyTiledAVX256Padded},
+    {"multiplyTiledAVX256PaddedOMP",    multiplyTiledAVX256PaddedOMP},
+    {"multiplyTiledAVX256Padded_2D",    multiplyTiledAVX256Padded_2DReg},
+    {"multiplyTiledAVX256PaddedOMP_2D", multiplyTiledAVX256PaddedOMP_2DReg}
 };
 
-void testNullPointers() {
-    std::cout << "[TEST] Null pointer validation...\n";
+// Compute-only padded kernels (require M, N, K to be strict multiples of 32)
+static const std::vector<Variant> g_paddedKernels = {
+    {"multiplyTiledAVX256_KernelPadded",          multiplyTiledAVX256_KernelPadded},
+    {"multiplyTiledAVX256OMP_KernelPadded",       multiplyTiledAVX256OMP_KernelPadded},
+    {"multiplyTiledAVX256_2DReg_KernelPadded",    multiplyTiledAVX256_2DReg_KernelPadded},
+    {"multiplyTiledAVX256OMP_2DReg_KernelPadded", multiplyTiledAVX256OMP_2DReg_KernelPadded}
+};
+
+// ============================================================================
+// Suite 1: Defensive Programming & Null Pointer Checks
+// ============================================================================
+TEST(MatrixMultSafety, NullPointerThrowsInvalidArgument) {
     double dummy = 1.0;
 
     for (const auto& v : g_variants) {
         // Null A
-        bool threw_A = false;
-        try {
-            v.func(nullptr, &dummy, &dummy, 1, 1, 1);
-        } catch (const std::invalid_argument&) {
-            threw_A = true;
-        }
-        TEST_ASSERT(threw_A, v.name + ": expected std::invalid_argument for null A");
+        EXPECT_THROW(v.func(nullptr, &dummy, &dummy, 1, 1, 1), std::invalid_argument)
+            << v.name << " failed to throw for null A";
 
         // Null B
-        bool threw_B = false;
-        try {
-            v.func(&dummy, nullptr, &dummy, 1, 1, 1);
-        } catch (const std::invalid_argument&) {
-            threw_B = true;
-        }
-        TEST_ASSERT(threw_B, v.name + ": expected std::invalid_argument for null B");
+        EXPECT_THROW(v.func(&dummy, nullptr, &dummy, 1, 1, 1), std::invalid_argument)
+            << v.name << " failed to throw for null B";
 
         // Null C
-        bool threw_C = false;
-        try {
-            v.func(&dummy, &dummy, nullptr, 1, 1, 1);
-        } catch (const std::invalid_argument&) {
-            threw_C = true;
-        }
-        TEST_ASSERT(threw_C, v.name + ": expected std::invalid_argument for null C");
+        EXPECT_THROW(v.func(&dummy, &dummy, nullptr, 1, 1, 1), std::invalid_argument)
+            << v.name << " failed to throw for null C";
     }
 
-    // verifyResult null checks
-    TEST_ASSERT(!verifyResult(nullptr, &dummy, 1), "verifyResult should fail on null ref");
-    TEST_ASSERT(!verifyResult(&dummy, nullptr, 1), "verifyResult should fail on null test");
-    TEST_ASSERT(verifyResult(&dummy, &dummy, 0),   "verifyResult should pass on size 0");
+    // verifyResult safety and correctness checks
+    EXPECT_FALSE(verifyResult(nullptr, &dummy, 1));
+    EXPECT_FALSE(verifyResult(&dummy, nullptr, 1));
+    EXPECT_TRUE(verifyResult(&dummy, &dummy, 0));
+    double a = 1.0, b = 2.0;
+    EXPECT_FALSE(verifyResult(&a, &b, 1, 1e-9));
+    EXPECT_TRUE(verifyResult(&a, &a, 1, 1e-9));
 }
 
-void testZeroDimensions() {
-    std::cout << "[TEST] Zero dimension handling (M=0, N=0, K=0)...\n";
+// ============================================================================
+// Suite 2: Utility Functions
+// ============================================================================
+TEST(MatrixMultUtility, RoundUpToMultiple) {
+    EXPECT_EQ(roundUpToMultiple(0, 32), 0u);
+    EXPECT_EQ(roundUpToMultiple(1, 32), 32u);
+    EXPECT_EQ(roundUpToMultiple(15, 32), 32u);
+    EXPECT_EQ(roundUpToMultiple(31, 32), 32u);
+    EXPECT_EQ(roundUpToMultiple(32, 32), 32u);
+    EXPECT_EQ(roundUpToMultiple(33, 32), 64u);
+    EXPECT_EQ(roundUpToMultiple(63, 32), 64u);
+    EXPECT_EQ(roundUpToMultiple(64, 32), 64u);
+    EXPECT_EQ(roundUpToMultiple(100, 32), 128u);
+}
+
+// ============================================================================
+// Suite 3: Zero Dimension Handling
+// ============================================================================
+TEST(MatrixMultSafety, ZeroDimensionsHandling) {
     std::vector<double> A(16, 1.0);
     std::vector<double> B(16, 2.0);
     std::vector<double> C(16, 99.0);
 
     for (const auto& v : g_variants) {
-        // M = 0: Should return safely without modifying memory
+        // M = 0: Should return safely without modifying output buffer
         C.assign(16, 99.0);
-        v.func(A.data(), B.data(), C.data(), 0, 4, 4);
-        TEST_ASSERT(C[0] == 99.0, v.name + ": M=0 should not touch output buffer");
+        EXPECT_NO_THROW(v.func(A.data(), B.data(), C.data(), 0, 4, 4))
+            << v.name << " threw an unexpected exception for M=0";
+        EXPECT_DOUBLE_EQ(C[0], 99.0)
+            << v.name << " modified memory when M=0";
 
-        // N = 0: Should return safely without modifying memory
+        // N = 0: Should return safely without modifying output buffer
         C.assign(16, 99.0);
-        v.func(A.data(), B.data(), C.data(), 4, 0, 4);
-        TEST_ASSERT(C[0] == 99.0, v.name + ": N=0 should not touch output buffer");
+        EXPECT_NO_THROW(v.func(A.data(), B.data(), C.data(), 4, 0, 4))
+            << v.name << " threw an unexpected exception for N=0";
+        EXPECT_DOUBLE_EQ(C[0], 99.0)
+            << v.name << " modified memory when N=0";
 
-        // K = 0: Mathematical result is an M x N zero matrix
+        // K = 0: Mathematical product is an M x N zero matrix
         C.assign(16, 99.0);
-        v.func(A.data(), B.data(), C.data(), 4, 4, 0);
-        bool all_zero = true;
-        for (double val : C) {
-            if (val != 0.0) { all_zero = false; break; }
+        EXPECT_NO_THROW(v.func(A.data(), B.data(), C.data(), 4, 4, 0))
+            << v.name << " threw an unexpected exception for K=0";
+        for (size_t i = 0; i < C.size(); ++i) {
+            EXPECT_DOUBLE_EQ(C[i], 0.0)
+                << v.name << " failed to zero C[" << i << "] when K=0";
         }
-        TEST_ASSERT(all_zero, v.name + ": K=0 should zero output buffer");
     }
 }
 
-void testMatrixShape(size_t M, size_t N, size_t K, const std::string& shape_name) {
-    std::cout << "  Testing " << shape_name << " (" << M << "x" << K << " * " << K << "x" << N << ")...\n";
+// ============================================================================
+// Suite 4: Parameterized Tests for Matrix Shapes & Architectural Boundaries
+// ============================================================================
+struct ShapeParam {
+    size_t M;
+    size_t N;
+    size_t K;
+    std::string description;
+};
+
+class MatrixShapeTest : public ::testing::TestWithParam<ShapeParam> {};
+
+TEST_P(MatrixShapeTest, CorrectnessAcrossAllVariants) {
+    const ShapeParam& param = GetParam();  
+    size_t M = param.M;
+    size_t N = param.N;
+    size_t K = param.K;
 
     std::vector<double> A(M * K);
     std::vector<double> B(K * N);
     std::vector<double> C_ref(M * N, 0.0);
     std::vector<double> C_test(M * N, 0.0);
 
+    // Initialize deterministic test inputs
     for (size_t i = 0; i < M * K; ++i) {
         A[i] = static_cast<double>((i % 17) + 1) * 0.25;
     }
@@ -119,50 +144,95 @@ void testMatrixShape(size_t M, size_t N, size_t K, const std::string& shape_name
         B[i] = static_cast<double>((i % 23) + 1) * 0.5;
     }
 
-    // Baseline calculation
+    // Baseline calculation via textbook multiplyNaive
     multiplyNaive(A.data(), B.data(), C_ref.data(), M, N, K);
 
-    // Verify all other 6 variants
+    // Verify all other variants match Naive within floating-point tolerance
     for (size_t idx = 1; idx < g_variants.size(); ++idx) {
         std::fill(C_test.begin(), C_test.end(), -1.0);
         g_variants[idx].func(A.data(), B.data(), C_test.data(), M, N, K);
-        bool match = verifyResult(C_ref.data(), C_test.data(), M * N);
-        TEST_ASSERT(match, g_variants[idx].name + " failed on shape " + shape_name);
+
+        for (size_t i = 0; i < M * N; ++i) {
+            ASSERT_NEAR(C_test[i], C_ref[i], 1e-9)
+                << g_variants[idx].name << " produced incorrect result at index " << i
+                << " for shape: " << param.description
+                << " (M=" << M << ", N=" << N << ", K=" << K << ")";
+        }
     }
 }
 
-void testVariousShapes() {
-    std::cout << "[TEST] Non-standard and boundary matrix shapes...\n";
-    testMatrixShape(1, 1, 1, "1x1x1 (Minimal scalar)");
-    testMatrixShape(2, 3, 2, "2x3x2 (Sub-vector width)");
-    testMatrixShape(4, 4, 4, "4x4x4 (Exact 1 vector width)");
-    testMatrixShape(7, 5, 9, "7x5x9 (Odd non-multiples)");
-    testMatrixShape(16, 16, 16, "16x16x16 (Exact 4-vector unroll)");
-    testMatrixShape(31, 31, 31, "31x31x31 (Binary waterfall cleanup: 16+8+4+3)");
-    testMatrixShape(32, 32, 32, "32x32x32 (Exact 1 cache tile)");
-    testMatrixShape(33, 33, 33, "33x33x33 (Tile crossing: 32+1)");
-    testMatrixShape(65, 35, 40, "65x35x40 (Asymmetric boundary tiles)");
-}
+INSTANTIATE_TEST_SUITE_P(
+    ArchitecturalBoundaries,
+    MatrixShapeTest,
+    ::testing::Values(
+        ShapeParam{1, 1, 1, "MinimalScalar_1x1x1"},
+        ShapeParam{2, 3, 2, "SubVectorWidth_2x3x2"},
+        ShapeParam{4, 4, 4, "ExactOneVector_4x4x4"},
+        ShapeParam{7, 5, 9, "OddNonMultiples_7x5x9"},
+        ShapeParam{16, 16, 16, "ExactFourVectorUnroll_16x16x16"},
+        ShapeParam{31, 31, 31, "BinaryWaterfallCleanup_31x31x31"},
+        ShapeParam{32, 32, 32, "ExactOneCacheTile_32x32x32"},
+        ShapeParam{33, 33, 33, "TileCrossing_33x33x33"},
+        ShapeParam{65, 35, 40, "AsymmetricBoundaryTiles_65x35x40"},
+        ShapeParam{128, 128, 128, "MultiTileOMP_128x128x128"}
+    ),
+    [](const ::testing::TestParamInfo<MatrixShapeTest::ParamType>& info) {
+        return info.param.description;
+    }
+);
 
-int main() {
-    std::cout << "========================================================\n";
-    std::cout << " MATRIX MULTIPLICATION BOUNDARY & EDGE-CASE TEST SUITE  \n";
-    std::cout << "========================================================\n";
+// ============================================================================
+// Suite 5: Compute-Only Padded Kernels on Strictly Aligned Dimensions (Multiples of 32)
+// ============================================================================
+class PaddedKernelShapeTest : public ::testing::TestWithParam<ShapeParam> {};
 
-    testNullPointers();
-    testZeroDimensions();
-    testVariousShapes();
+TEST_P(PaddedKernelShapeTest, CorrectnessAcrossPaddedComputeKernels) {
+    const ShapeParam& param = GetParam();
+    size_t M = param.M;
+    size_t N = param.N;
+    size_t K = param.K;
 
-    std::cout << "\n--------------------------------------------------------\n";
-    std::cout << "Test Summary: " << g_tests_passed << " / " << g_tests_run << " assertions passed.\n";
+    std::vector<double> A(M * K);
+    std::vector<double> B(K * N);
+    std::vector<double> C_ref(M * N, 0.0);
+    std::vector<double> C_test(M * N, -1.0);
 
-    if (g_tests_passed == g_tests_run) {
-        std::cout << "Result: ALL TESTS PASSED!\n";
-        std::cout << "--------------------------------------------------------\n";
-        return 0;
-    } else {
-        std::cerr << "Result: SOME TESTS FAILED!\n";
-        std::cout << "--------------------------------------------------------\n";
-        return 1;
+    // Initialize deterministic test inputs
+    for (size_t i = 0; i < M * K; ++i) {
+        A[i] = static_cast<double>((i % 17) + 1) * 0.25;
+    }
+    for (size_t i = 0; i < K * N; ++i) {
+        B[i] = static_cast<double>((i % 23) + 1) * 0.5;
+    }
+
+    // Baseline calculation via multiplyNaive
+    multiplyNaive(A.data(), B.data(), C_ref.data(), M, N, K);
+
+    // Verify all compute-only padded kernels against reference
+    for (const auto& k : g_paddedKernels) {
+        // Poison output buffer to verify dirty memory overwrite and complete write coverage
+        std::fill(C_test.begin(), C_test.end(), -1.0);
+        k.func(A.data(), B.data(), C_test.data(), M, N, K);
+
+        for (size_t i = 0; i < M * N; ++i) {
+            ASSERT_NEAR(C_test[i], C_ref[i], 1e-9)
+                << k.name << " produced incorrect result at index " << i
+                << " for aligned shape: " << param.description
+                << " (M=" << M << ", N=" << N << ", K=" << K << ")";
+        }
     }
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    AlignedPaddedBoundaries,
+    PaddedKernelShapeTest,
+    ::testing::Values(
+        ShapeParam{32, 32, 32, "ExactOneTile_32x32x32"},
+        ShapeParam{32, 64, 32, "Rectangular_32x64x32"},
+        ShapeParam{64, 32, 96, "Rectangular_64x32x96"},
+        ShapeParam{128, 128, 128, "MultiTileOMP_128x128x128"}
+    ),
+    [](const ::testing::TestParamInfo<PaddedKernelShapeTest::ParamType>& info) {
+        return info.param.description;
+    }
+);

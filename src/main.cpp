@@ -23,8 +23,8 @@ int main(int argc, char** argv) {
     // Dimensions chosen to exceed L3 cache (~33.6MB per matrix vs 4MB L3)
     // and test non-multiple boundary cleanups (2050 is not a multiple of 32)
     size_t M = (argc > 2) ? std::stoul(argv[2]) : 2050;
-    size_t N = (argc > 2) ? std::stoul(argv[2]) : 2050;
-    size_t K = (argc > 2) ? std::stoul(argv[2]) : 2050;
+    size_t N = (argc > 3) ? std::stoul(argv[3]) : M;
+    size_t K = (argc > 4) ? std::stoul(argv[4]) : M;
     const double total_ops = 2.0 * static_cast<double>(M) * N * K;
 
     std::string mode = (argc > 1) ? argv[1] : "all";
@@ -160,6 +160,25 @@ int main(int argc, char** argv) {
         }
         bool p10 = verifyResult(C_ref, C_test, M * N);
 
+        // 12. Multi-threaded 32x32 2D Register-Tiled AVX + OpenMP (Padded End-to-End)
+        std::cout << "12. Running 32x32 Tiled AVX-256 + OMP (2D Reg-Tiled E2E)...\n";
+        auto t22 = std::chrono::high_resolution_clock::now();
+        multiplyTiledAVX256PaddedOMP_2DReg(A, B, C_test, M, N, K);
+        auto t23 = std::chrono::high_resolution_clock::now();
+        double time_2d_e2e = std::chrono::duration<double, std::milli>(t23 - t22).count();
+        bool p11 = verifyResult(C_ref, C_test, M * N);
+
+        // 13. Multi-threaded 32x32 2D Register-Tiled AVX + OpenMP (Padded Compute-Only)
+        std::cout << "13. Running 32x32 Tiled AVX-256 + OMP (2D Reg-Tiled Comp)...\n";
+        auto t24 = std::chrono::high_resolution_clock::now();
+        multiplyTiledAVX256OMP_2DReg_KernelPadded(A_pad, B_pad, C_pad, M_pad, N_pad, K_pad);
+        auto t25 = std::chrono::high_resolution_clock::now();
+        double time_2d_comp = std::chrono::duration<double, std::milli>(t25 - t24).count();
+        for (size_t i = 0; i < M; ++i) {
+            std::memcpy(&C_test[i * N], &C_pad[i * N_pad], sizeof(double) * N);
+        }
+        bool p12 = verifyResult(C_ref, C_test, M * N);
+
         delete[] A_pad;
         delete[] B_pad;
         delete[] C_pad;
@@ -174,7 +193,9 @@ int main(int argc, char** argv) {
         std::cout << "32x32 Tiled AVX (Padded E2E):    " << (p7 ? "[PASSED]" : "[FAILED]") << "\n";
         std::cout << "32x32 Tiled AVX (Padded Compute):" << (p8 ? "[PASSED]" : "[FAILED]") << "\n";
         std::cout << "32x32 Tiled + OMP (Padded E2E):  " << (p9 ? "[PASSED]" : "[FAILED]") << "\n";
-        std::cout << "32x32 Tiled + OMP (Padded Comp): " << (p10 ? "[PASSED]" : "[FAILED]") << "\n\n";
+        std::cout << "32x32 Tiled + OMP (Padded Comp): " << (p10 ? "[PASSED]" : "[FAILED]") << "\n";
+        std::cout << "32x32 2D Reg + OMP (Padded E2E): " << (p11 ? "[PASSED]" : "[FAILED]") << "\n";
+        std::cout << "32x32 2D Reg + OMP (Padded Comp):" << (p12 ? "[PASSED]" : "[FAILED]") << "\n\n";
 
         // Summary table
         std::cout << "----------------------- BENCHMARK RESULTS -----------------------\n";
@@ -204,6 +225,8 @@ int main(int argc, char** argv) {
         print_row("9. 32x32 Tiled AVX (Padded Compute)", time_padded_comp);
         print_row("10. 32x32 Tiled + OMP (Padded E2E)", time_padded_omp_e2e);
         print_row("11. 32x32 Tiled + OMP (Padded Comp)", time_padded_omp_comp);
+        print_row("12. 32x32 2D Reg + OMP (Padded E2E)", time_2d_e2e);
+        print_row("13. 32x32 2D Reg + OMP (Padded Comp)", time_2d_comp);
         std::cout << std::string(82, '-') << "\n";
 
         delete[] C_ref;
@@ -275,9 +298,23 @@ int main(int argc, char** argv) {
             auto t1 = std::chrono::high_resolution_clock::now();
             double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
             std::cout << "Time: " << ms << " ms | GFLOPS: " << (total_ops / (ms * 1e-3)) / 1e9 << "\n";
+        } else if (mode == "padded_2d") {
+            std::cout << "Running 32x32 Tiled AVX-256 (2D Reg-Tiled Padded End-to-End)...\n";
+            auto t0 = std::chrono::high_resolution_clock::now();
+            multiplyTiledAVX256Padded_2DReg(A, B, C_out, M, N, K);
+            auto t1 = std::chrono::high_resolution_clock::now();
+            double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+            std::cout << "Time: " << ms << " ms | GFLOPS: " << (total_ops / (ms * 1e-3)) / 1e9 << "\n";
+        } else if (mode == "padded_2d_omp") {
+            std::cout << "Running 32x32 Tiled AVX-256 + OpenMP (2D Reg-Tiled Padded End-to-End)...\n";
+            auto t0 = std::chrono::high_resolution_clock::now();
+            multiplyTiledAVX256PaddedOMP_2DReg(A, B, C_out, M, N, K);
+            auto t1 = std::chrono::high_resolution_clock::now();
+            double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+            std::cout << "Time: " << ms << " ms | GFLOPS: " << (total_ops / (ms * 1e-3)) / 1e9 << "\n";
         } else {
             std::cerr << "Unknown mode: " << mode << "\n";
-            std::cerr << "Valid modes: all, naive, avx, avx_omp, tiled, tiled_4x, tiled_omp, tiled_omp_4x, padded, padded_omp\n";
+            std::cerr << "Valid modes: all, naive, avx, avx_omp, tiled, tiled_4x, tiled_omp, tiled_omp_4x, padded, padded_omp, padded_2d, padded_2d_omp\n";
         }
 
         delete[] C_out;
