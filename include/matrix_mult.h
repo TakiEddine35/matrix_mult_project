@@ -10,6 +10,7 @@
 #include <omp.h>
 #include <stdexcept>
 #include <memory>
+#include <cassert>
 
 /**
  * @file matrix_mult.h
@@ -33,7 +34,8 @@
  * @return true if multiplication should proceed, false if early return is needed.
  * @throws std::invalid_argument if any pointer is null.
  */
-inline bool validateMatrixArgs(const double* A, const double* B, double* C, size_t M, size_t N, size_t K) {
+inline bool validateMatrixArgs(const double* A, const double* B, double* C,
+                               size_t M, size_t N, size_t K) {
     if (!A || !B || !C) {
         throw std::invalid_argument("Matrix pointers must not be null.");
     }
@@ -53,8 +55,11 @@ inline bool validateMatrixArgs(const double* A, const double* B, double* C, size
  * Kept as an unoptimized baseline. Accessing B column-wise with a stride
  * of N produces heavy cache misses on larger matrices.
  */
+// 'inline' satisfies ODR for header-only definitions;
+// '__attribute__((noinline))' preserves symbol boundaries for perf/VTune profiling.
 __attribute__((noinline))
-inline void multiplyNaive(const double* A, const double* B, double* C, size_t M, size_t N, size_t K) {
+inline void multiplyNaive(const double* A, const double* B, double* C,
+                          size_t M, size_t N, size_t K) {
     if (!validateMatrixArgs(A, B, C, M, N, K)) {
         return;
     }
@@ -78,7 +83,8 @@ inline void multiplyNaive(const double* A, const double* B, double* C, size_t M,
  * per FMA instruction.
  */
 __attribute__((noinline))
-inline void multiplyAVX256(const double* A, const double* B, double* C, size_t M, size_t N, size_t K) {
+inline void multiplyAVX256(const double* A, const double* B, double* C,
+                           size_t M, size_t N, size_t K) {
     if (!validateMatrixArgs(A, B, C, M, N, K)) {
         return;
     }
@@ -112,7 +118,8 @@ inline void multiplyAVX256(const double* A, const double* B, double* C, size_t M
  * writes to separate rows of C, there is no lock contention or false sharing.
  */
 __attribute__((noinline))
-inline void multiplyAVX256OMP(const double* A, const double* B, double* C, size_t M, size_t N, size_t K) {
+inline void multiplyAVX256OMP(const double* A, const double* B, double* C,
+                              size_t M, size_t N, size_t K) {
     if (!validateMatrixArgs(A, B, C, M, N, K)) {
         return;
     }
@@ -147,7 +154,8 @@ inline void multiplyAVX256OMP(const double* A, const double* B, double* C, size_
  * pipelines saturated while waiting for 4-cycle FMA latencies.
  */
 __attribute__((noinline))
-inline void multiplyTiledAVX256(const double* A, const double* B, double* C, size_t M, size_t N, size_t K) {
+inline void multiplyTiledAVX256(const double* A, const double* B, double* C,
+                                size_t M, size_t N, size_t K) {
     if (!validateMatrixArgs(A, B, C, M, N, K)) {
         return;
     }
@@ -209,7 +217,8 @@ inline void multiplyTiledAVX256(const double* A, const double* B, double* C, siz
  * keeping all cores saturated with dynamic scheduling.
  */
 __attribute__((noinline))
-inline void multiplyTiledAVX256OMP(const double* A, const double* B, double* C, size_t M, size_t N, size_t K) {
+inline void multiplyTiledAVX256OMP(const double* A, const double* B, double* C,
+                                   size_t M, size_t N, size_t K) {
     if (!validateMatrixArgs(A, B, C, M, N, K)) {
         return;
     }
@@ -270,7 +279,8 @@ inline void multiplyTiledAVX256OMP(const double* A, const double* B, double* C, 
  * the 32-element row per iteration. Uses 4 accumulators to saturate dual FMA ports.
  */
 __attribute__((noinline))
-inline void multiplyTiledAVX256_4x(const double* A, const double* B, double* C, size_t M, size_t N, size_t K) {
+inline void multiplyTiledAVX256_4x(const double* A, const double* B, double* C,
+                                   size_t M, size_t N, size_t K) {
     if (!validateMatrixArgs(A, B, C, M, N, K)) {
         return;
     }
@@ -351,7 +361,8 @@ inline void multiplyTiledAVX256_4x(const double* A, const double* B, double* C, 
  * @brief Parallel 32x32 tiled AVX-256 multiplication with 4x vector unrolling.
  */
 __attribute__((noinline))
-inline void multiplyTiledAVX256OMP_4x(const double* A, const double* B, double* C, size_t M, size_t N, size_t K) {
+inline void multiplyTiledAVX256OMP_4x(const double* A, const double* B, double* C,
+                                      size_t M, size_t N, size_t K) {
     if (!validateMatrixArgs(A, B, C, M, N, K)) {
         return;
     }
@@ -430,6 +441,7 @@ inline void multiplyTiledAVX256OMP_4x(const double* A, const double* B, double* 
  * @brief Rounds a dimension up to the nearest multiple of a given block size.
  */
 inline size_t roundUpToMultiple(size_t dim, size_t multiple) {
+    assert(multiple > 0 && "roundUpToMultiple: multiple must be > 0");
     if (dim == 0) return 0;
     return ((dim + multiple - 1) / multiple) * multiple;
 }
@@ -439,10 +451,12 @@ inline size_t roundUpToMultiple(size_t dim, size_t multiple) {
  *
  * Assumes M_pad, N_pad, and K_pad are guaranteed multiples of 32.
  * Eliminates all edge boundary checks, min() operations, and remainder cleanup loops.
+ * @pre A_pad, B_pad, C_pad are non-null; M_pad, N_pad, K_pad are multiples of 32.
  */
 __attribute__((noinline))
-inline void multiplyTiledAVX256_KernelPadded(const double* A_pad, const double* B_pad, double* C_pad, 
-                                            size_t M_pad, size_t N_pad, size_t K_pad) {
+inline void multiplyTiledAVX256_KernelPadded(const double* A_pad, const double* B_pad,
+                                             double* C_pad,
+                                             size_t M_pad, size_t N_pad, size_t K_pad) {
     constexpr size_t BLOCK = 32;
     std::memset(C_pad, 0, sizeof(double) * M_pad * N_pad);
 
@@ -485,14 +499,16 @@ inline void multiplyTiledAVX256_KernelPadded(const double* A_pad, const double* 
 
 /**
  * @brief Pure straight-line parallel 32x32 cache-tiled AVX-256 kernel on padded matrices.
+ * @pre A_pad, B_pad, C_pad are non-null; M_pad, N_pad, K_pad are multiples of 32.
  */
 __attribute__((noinline))
-inline void multiplyTiledAVX256OMP_KernelPadded(const double* A_pad, const double* B_pad, double* C_pad, 
-                                               size_t M_pad, size_t N_pad, size_t K_pad) {
+inline void multiplyTiledAVX256OMP_KernelPadded(const double* A_pad, const double* B_pad,
+                                                double* C_pad,
+                                                size_t M_pad, size_t N_pad, size_t K_pad) {
     constexpr size_t BLOCK = 32;
     std::memset(C_pad, 0, sizeof(double) * M_pad * N_pad);
 
-    #pragma omp parallel for collapse(2) schedule(dynamic)
+    #pragma omp parallel for collapse(2) schedule(static)
     for (size_t i0 = 0; i0 < M_pad; i0 += BLOCK) {
         for (size_t j0 = 0; j0 < N_pad; j0 += BLOCK) {
             for (size_t k0 = 0; k0 < K_pad; k0 += BLOCK) {
@@ -536,7 +552,8 @@ inline void multiplyTiledAVX256OMP_KernelPadded(const double* A_pad, const doubl
  * and extracts the result back into matrix C.
  */
 __attribute__((noinline))
-inline void multiplyTiledAVX256Padded(const double* A, const double* B, double* C, size_t M, size_t N, size_t K) {
+inline void multiplyTiledAVX256Padded(const double* A, const double* B, double* C,
+                                      size_t M, size_t N, size_t K) {
     if (!validateMatrixArgs(A, B, C, M, N, K)) {
         return;
     }
@@ -550,6 +567,7 @@ inline void multiplyTiledAVX256Padded(const double* A, const double* B, double* 
     size_t N_pad = roundUpToMultiple(N, 32);
     size_t K_pad = roundUpToMultiple(K, 32);
 
+    // make_unique<double[]> zeroes padding edges required by A_pad/B_pad (C_pad is memset).
     auto A_pad = std::make_unique<double[]>(M_pad * K_pad);
     auto B_pad = std::make_unique<double[]>(K_pad * N_pad);
     auto C_pad = std::make_unique<double[]>(M_pad * N_pad);
@@ -572,7 +590,8 @@ inline void multiplyTiledAVX256Padded(const double* A, const double* B, double* 
  * @brief Parallel zero-padded 32x32 cache-tiled AVX-256 multiplication (End-to-End).
  */
 __attribute__((noinline))
-inline void multiplyTiledAVX256PaddedOMP(const double* A, const double* B, double* C, size_t M, size_t N, size_t K) {
+inline void multiplyTiledAVX256PaddedOMP(const double* A, const double* B, double* C,
+                                         size_t M, size_t N, size_t K) {
     if (!validateMatrixArgs(A, B, C, M, N, K)) {
         return;
     }
@@ -586,6 +605,7 @@ inline void multiplyTiledAVX256PaddedOMP(const double* A, const double* B, doubl
     size_t N_pad = roundUpToMultiple(N, 32);
     size_t K_pad = roundUpToMultiple(K, 32);
 
+    // make_unique<double[]> zeroes padding edges required by A_pad/B_pad (C_pad is memset).
     auto A_pad = std::make_unique<double[]>(M_pad * K_pad);
     auto B_pad = std::make_unique<double[]>(K_pad * N_pad);
     auto C_pad = std::make_unique<double[]>(M_pad * N_pad);
@@ -613,9 +633,11 @@ inline void multiplyTiledAVX256PaddedOMP(const double* A, const double* B, doubl
  *
  * Keeps a 4x8 submatrix of C resident in 8 YMM accumulator registers across the K loop,
  * unrolling K by 2 to pipeline Zen 2's dual FMA execution ports. Zero stores to C in inner loop.
+ * @pre A_pad, B_pad, C_pad are non-null; M_pad, N_pad, K_pad are multiples of 32.
  */
 __attribute__((noinline))
-inline void multiplyTiledAVX256_2DReg_KernelPadded(const double* A_pad, const double* B_pad, double* C_pad,
+inline void multiplyTiledAVX256_2DReg_KernelPadded(const double* A_pad, const double* B_pad,
+                                                   double* C_pad,
                                                    size_t M_pad, size_t N_pad, size_t K_pad) {
     constexpr size_t BLOCK = 32;
     std::memset(C_pad, 0, sizeof(double) * M_pad * N_pad);
@@ -691,9 +713,11 @@ inline void multiplyTiledAVX256_2DReg_KernelPadded(const double* A_pad, const do
 
 /**
  * @brief Multi-threaded 2D Register-Tiled (4x8) AVX-256 micro-kernel on padded matrices.
+ * @pre A_pad, B_pad, C_pad are non-null; M_pad, N_pad, K_pad are multiples of 32.
  */
 __attribute__((noinline))
-inline void multiplyTiledAVX256OMP_2DReg_KernelPadded(const double* A_pad, const double* B_pad, double* C_pad,
+inline void multiplyTiledAVX256OMP_2DReg_KernelPadded(const double* A_pad, const double* B_pad,
+                                                      double* C_pad,
                                                       size_t M_pad, size_t N_pad, size_t K_pad) {
     constexpr size_t BLOCK = 32;
     std::memset(C_pad, 0, sizeof(double) * M_pad * N_pad);
@@ -787,6 +811,7 @@ inline void multiplyTiledAVX256Padded_2DReg(const double* A, const double* B, do
     size_t N_pad = roundUpToMultiple(N, 32);
     size_t K_pad = roundUpToMultiple(K, 32);
 
+    // make_unique<double[]> zeroes padding edges required by A_pad/B_pad (C_pad is memset).
     auto A_pad = std::make_unique<double[]>(M_pad * K_pad);
     auto B_pad = std::make_unique<double[]>(K_pad * N_pad);
     auto C_pad = std::make_unique<double[]>(M_pad * N_pad);
@@ -799,7 +824,8 @@ inline void multiplyTiledAVX256Padded_2DReg(const double* A, const double* B, do
         std::memcpy(&B_pad[k * N_pad], &B[k * N], sizeof(double) * N);
     }
 
-    multiplyTiledAVX256_2DReg_KernelPadded(A_pad.get(), B_pad.get(), C_pad.get(), M_pad, N_pad, K_pad);
+    multiplyTiledAVX256_2DReg_KernelPadded(
+        A_pad.get(), B_pad.get(), C_pad.get(), M_pad, N_pad, K_pad);
 
     for (size_t i = 0; i < M; ++i) {
         std::memcpy(&C[i * N], &C_pad[i * N_pad], sizeof(double) * N);
@@ -825,6 +851,7 @@ inline void multiplyTiledAVX256PaddedOMP_2DReg(const double* A, const double* B,
     size_t N_pad = roundUpToMultiple(N, 32);
     size_t K_pad = roundUpToMultiple(K, 32);
 
+    // make_unique<double[]> zeroes padding edges required by A_pad/B_pad (C_pad is memset).
     auto A_pad = std::make_unique<double[]>(M_pad * K_pad);
     auto B_pad = std::make_unique<double[]>(K_pad * N_pad);
     auto C_pad = std::make_unique<double[]>(M_pad * N_pad);
@@ -839,7 +866,8 @@ inline void multiplyTiledAVX256PaddedOMP_2DReg(const double* A, const double* B,
         std::memcpy(&B_pad[k * N_pad], &B[k * N], sizeof(double) * N);
     }
 
-    multiplyTiledAVX256OMP_2DReg_KernelPadded(A_pad.get(), B_pad.get(), C_pad.get(), M_pad, N_pad, K_pad);
+    multiplyTiledAVX256OMP_2DReg_KernelPadded(
+        A_pad.get(), B_pad.get(), C_pad.get(), M_pad, N_pad, K_pad);
 
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < M; ++i) {
@@ -856,7 +884,8 @@ inline void multiplyTiledAVX256PaddedOMP_2DReg(const double* A, const double* B,
  * @param tolerance Max allowed absolute difference per element.
  * @return true if all elements match, false otherwise.
  */
-inline bool verifyResult(const double* ref, const double* test, size_t size, double tolerance = 1e-9) {
+inline bool verifyResult(const double* ref, const double* test,
+                         size_t size, double tolerance = 1e-9) {
     if (!ref || !test) {
         std::cerr << "verifyResult: null pointer provided.\n";
         return false;

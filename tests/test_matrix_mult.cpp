@@ -1,3 +1,8 @@
+/**
+ * @file test_matrix_mult.cpp
+ * @brief GoogleTest unit and boundary verification suite for all matrix multiplication kernels.
+ */
+
 #include <gtest/gtest.h>
 #include "matrix_mult.h"
 #include <vector>
@@ -62,6 +67,18 @@ TEST(MatrixMultSafety, NullPointerThrowsInvalidArgument) {
     double a = 1.0, b = 2.0;
     EXPECT_FALSE(verifyResult(&a, &b, 1, 1e-9));
     EXPECT_TRUE(verifyResult(&a, &a, 1, 1e-9));
+}
+
+TEST(MatrixMultSafety, NaiveHandComputedOracle) {
+    // A = [1 2; 3 4], B = [5 6; 7 8] -> C = [19 22; 43 50]
+    const double A[] = {1.0, 2.0, 3.0, 4.0};
+    const double B[] = {5.0, 6.0, 7.0, 8.0};
+    double C[4] = {};
+    multiplyNaive(A, B, C, 2, 2, 2);
+    EXPECT_DOUBLE_EQ(C[0], 19.0);
+    EXPECT_DOUBLE_EQ(C[1], 22.0);
+    EXPECT_DOUBLE_EQ(C[2], 43.0);
+    EXPECT_DOUBLE_EQ(C[3], 50.0);
 }
 
 // ============================================================================

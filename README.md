@@ -3,7 +3,7 @@
 This repository explores the step-by-step performance optimization of dense matrix multiplication ($C = A \times B$) in C++.
 Starting from a textbook $O(N^3)$ implementation, it progressively applies parallelization, cache-blocking (tiling), SIMD vectorization (AVX-256), loop unrolling, memory padding, and **2D register tiling** to achieve near-peak hardware performance.
 
-The project comprises ~1,440 lines of C++ across 3 core source files, implementing **15 kernel functions** benchmarked in a **13-step progression**, with correctness verified by a **17-test GoogleTest** harness across 5 test suites.
+The project comprises ~1,710 lines of C++ across 4 source files, implementing **15 kernel functions** benchmarked in a **13-step progression**, with correctness verified by an **18-test GoogleTest** harness across 5 test suites.
 
 ## 📁 Project Structure
 
@@ -11,16 +11,17 @@ The project comprises ~1,440 lines of C++ across 3 core source files, implementi
 matrix_mult_project/
 ├── CMakeLists.txt              # CMake build config + GoogleTest via FetchContent
 ├── Makefile                    # Lightweight standalone build + CTest integration
+├── LICENSE                     # MIT License
 ├── README.md
 ├── .gitignore
 ├── include/
-│   └── matrix_mult.h           # Header-only library: 15 GEMM kernels + 3 utilities (877 lines)
+│   └── matrix_mult.h           # Header-only library: 15 GEMM kernels + 3 utilities (906 lines)
 ├── src/
-│   └── main.cpp                # 13-step benchmark harness + CLI single-mode runner (327 lines)
+│   └── main.cpp                # 13-step benchmark harness + CLI single-mode runner (339 lines)
 ├── tests/
-│   └── test_matrix_mult.cpp    # GoogleTest suite: 17 test cases across 5 suites (238 lines)
+│   └── test_matrix_mult.cpp    # GoogleTest suite: 18 test cases across 5 suites (255 lines)
 └── benchmarks/
-    └── bench_openblas.cpp      # Standalone head-to-head OpenBLAS benchmark harness
+    └── bench_openblas.cpp      # Standalone head-to-head OpenBLAS benchmark harness (209 lines)
 ```
 
 ## 🖥️ Target Hardware Profile
@@ -120,9 +121,9 @@ The header-only library `include/matrix_mult.h` contains all 15 kernel functions
 
 | Function | Purpose | Lines |
 | :--- | :--- | :--- |
-| `validateMatrixArgs` | Null-pointer checks, zero-dimension handling | 36–48 |
-| `roundUpToMultiple` | Rounds dimensions to nearest multiple of $N$ | 432–435 |
-| `verifyResult` | Element-wise numerical comparison within tolerance | 859–875 |
+| `validateMatrixArgs` | Null-pointer checks, zero-dimension handling | 37–50 |
+| `roundUpToMultiple` | Rounds dimensions to nearest multiple of $N$ | 443–447 |
+| `verifyResult` | Element-wise numerical comparison within tolerance | 887–904 |
 
 ### End-to-End GEMM Implementations
 
@@ -130,17 +131,17 @@ These functions accept raw user matrices and handle all boundary logic internall
 
 | Function | Technique | Threading | Lines |
 | :--- | :--- | :--- | :--- |
-| `multiplyNaive` | Textbook $i$-$j$-$k$ scalar | Single | 57–71 |
-| `multiplyAVX256` | AVX-256 $i$-$k$-$j$ + scalar remainder | Single | 81–106 |
-| `multiplyAVX256OMP` | AVX-256 + OpenMP row partitioning | Multi | 115–140 |
-| `multiplyTiledAVX256` | $32 \times 32$ tiling + Binary Waterfall (2x unroll) | Single | 150–203 |
-| `multiplyTiledAVX256OMP` | $32 \times 32$ tiling + Binary Waterfall (2x unroll) + OMP | Multi | 212–264 |
-| `multiplyTiledAVX256_4x` | $32 \times 32$ tiling + Binary Waterfall (4x unroll) | Single | 273–348 |
-| `multiplyTiledAVX256OMP_4x` | $32 \times 32$ tiling + Binary Waterfall (4x unroll) + OMP | Multi | 354–427 |
-| `multiplyTiledAVX256Padded` | Zero-padded 4x unroll (E2E wrapper) | Single | 539–569 |
-| `multiplyTiledAVX256PaddedOMP` | Zero-padded 4x unroll (E2E wrapper) | Multi | 575–609 |
-| `multiplyTiledAVX256Padded_2DReg` | $4 \times 8$ register-tiled (E2E wrapper) | Single | 775–807 |
-| `multiplyTiledAVX256PaddedOMP_2DReg` | $4 \times 8$ register-tiled (E2E wrapper) | Multi | 813–848 |
+| `multiplyNaive` | Textbook $i$-$j$-$k$ scalar | Single | 61–76 |
+| `multiplyAVX256` | AVX-256 $i$-$k$-$j$ + scalar remainder | Single | 86–112 |
+| `multiplyAVX256OMP` | AVX-256 + OpenMP row partitioning | Multi | 121–147 |
+| `multiplyTiledAVX256` | $32 \times 32$ tiling + Binary Waterfall (2x unroll) | Single | 157–211 |
+| `multiplyTiledAVX256OMP` | $32 \times 32$ tiling + Binary Waterfall (2x unroll) + OMP | Multi | 220–273 |
+| `multiplyTiledAVX256_4x` | $32 \times 32$ tiling + Binary Waterfall (4x unroll) | Single | 282–358 |
+| `multiplyTiledAVX256OMP_4x` | $32 \times 32$ tiling + Binary Waterfall (4x unroll) + OMP | Multi | 364–438 |
+| `multiplyTiledAVX256Padded` | Zero-padded 4x unroll (E2E wrapper) | Single | 555–587 |
+| `multiplyTiledAVX256PaddedOMP` | Zero-padded 4x unroll (E2E wrapper) | Multi | 593–629 |
+| `multiplyTiledAVX256Padded_2DReg` | $4 \times 8$ register-tiled (E2E wrapper) | Single | 799–833 |
+| `multiplyTiledAVX256PaddedOMP_2DReg` | $4 \times 8$ register-tiled (E2E wrapper) | Multi | 839–876 |
 
 ### Core Padded Kernels (Compute-Only)
 
@@ -148,19 +149,19 @@ These operate directly on pre-padded buffers with dimensions guaranteed to be mu
 
 | Function | Technique | Threading | Lines |
 | :--- | :--- | :--- | :--- |
-| `multiplyTiledAVX256_KernelPadded` | 1D SIMD 4x unrolled on padded data | Single | 444–484 |
-| `multiplyTiledAVX256OMP_KernelPadded` | 1D SIMD 4x unrolled on padded data + OMP | Multi | 490–530 |
-| `multiplyTiledAVX256_2DReg_KernelPadded` | $4 \times 8$ register tile, 2x K-unroll | Single | 618–690 |
-| `multiplyTiledAVX256OMP_2DReg_KernelPadded` | $4 \times 8$ register tile, 2x K-unroll + OMP | Multi | 696–769 |
+| `multiplyTiledAVX256_KernelPadded` | 1D SIMD 4x unrolled on padded data | Single | 457–498 |
+| `multiplyTiledAVX256OMP_KernelPadded` | 1D SIMD 4x unrolled on padded data + OMP | Multi | 505–546 |
+| `multiplyTiledAVX256_2DReg_KernelPadded` | $4 \times 8$ register tile, 2x K-unroll | Single | 639–712 |
+| `multiplyTiledAVX256OMP_2DReg_KernelPadded` | $4 \times 8$ register tile, 2x K-unroll + OMP | Multi | 719–793 |
 
 ## 🛡️ Engineering Rigor & Memory Safety
 
 Writing high-performance C++ using raw pointers, dynamic memory allocation, and SIMD intrinsics is notoriously prone to memory leaks and out-of-bounds (OOB) errors.
 
 This repository guarantees memory safety:
-- **GoogleTest Suite:** 17 test cases across 5 suites covering `nullptr` injection, utility functions (`roundUpToMultiple`), $0 \times 0$ dimension edge cases, 10 architectural boundary shapes (e.g., 31x31, 33x33, 65x35x40, 128x128), and 4 strictly aligned padded kernel shapes verified against the textbook baseline.
+- **GoogleTest Suite:** 18 test cases across 5 suites covering `nullptr` injection, a standalone 2x2 hand-computed `multiplyNaive` oracle test, utility functions (`roundUpToMultiple`), $0 \times 0$ dimension edge cases, 10 architectural boundary shapes (e.g., 31x31, 33x33, 65x35x40, 128x128), and 4 strictly aligned padded kernel shapes verified against the textbook baseline.
 - **Valgrind Verified:** All implementations report **0 memory leaks and 0 invalid reads/writes**.
-- **Modern C++ Memory Management:** Padded buffers use `std::unique_ptr<double[]>` (RAII) for zero-cost, exception-safe lifetime management.
+- **Modern C++ Memory Management:** All dynamic matrix allocations across the header library and benchmark driver use `std::unique_ptr<double[]>` (and `std::vector<double>` in the OpenBLAS and test harnesses) for zero-cost, exception-safe RAII lifetime management with no manual `delete[]`.
 - **Defensive Arguments:** Inputs are validated via `validateMatrixArgs` throwing `std::invalid_argument` where appropriate.
 
 ## 🔬 Context & Comparison with Production BLAS (OpenBLAS)

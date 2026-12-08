@@ -4,6 +4,7 @@
 #include <random>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cblas.h>
 #include <iomanip>
 #include <omp.h>
@@ -32,7 +33,8 @@ int main() {
 
     std::cout << "========================================================================\n";
     std::cout << " HEAD-TO-HEAD: New 2D Register-Tiled Kernel vs OpenBLAS (cblas_dgemm)\n";
-    std::cout << " Matrix: " << M << " x " << N << " x " << K << " (" << NUM_RUNS << " runs, MEDIAN reported)\n";
+    std::cout << " Matrix: " << M << " x " << N << " x " << K
+              << " (" << NUM_RUNS << " runs, MEDIAN reported)\n";
     std::cout << " OpenMP Threads Available: " << num_threads << "\n";
     std::cout << "========================================================================\n\n";
 
@@ -73,13 +75,15 @@ int main() {
     std::cout << ">>> Running MULTI-THREADED (" << num_threads << " Threads)...\n";
 
     // Warmup: trigger demand paging, cache population, and OpenMP thread pool ramp-up
-    multiplyTiledAVX256OMP_2DReg_KernelPadded(A_pad.data(), B_pad.data(), C_2d.data(), M_pad, N_pad, K_pad);
+    multiplyTiledAVX256OMP_2DReg_KernelPadded(
+        A_pad.data(), B_pad.data(), C_2d.data(), M_pad, N_pad, K_pad);
 
-    std::cout << "  [1/2] 2D Register-Tiled + OMP Kernel (10 runs)...\n";
+    std::cout << "  [1/2] 2D Register-Tiled + OMP Kernel (" << NUM_RUNS << " runs)...\n";
     for (int r = 0; r < NUM_RUNS; ++r) {
         std::fill(C_2d.begin(), C_2d.end(), 0.0);
         auto t0 = std::chrono::high_resolution_clock::now();
-        multiplyTiledAVX256OMP_2DReg_KernelPadded(A_pad.data(), B_pad.data(), C_2d.data(), M_pad, N_pad, K_pad);
+        multiplyTiledAVX256OMP_2DReg_KernelPadded(
+            A_pad.data(), B_pad.data(), C_2d.data(), M_pad, N_pad, K_pad);
         auto t1 = std::chrono::high_resolution_clock::now();
         times_2d_omp[r] = std::chrono::duration<double>(t1 - t0).count();
         std::cout << "    Run " << (r + 1) << ": " << times_2d_omp[r] * 1000.0 << " ms  ("
@@ -91,7 +95,8 @@ int main() {
     cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
                 M, N, K, 1.0, A_raw.data(), K, B_raw.data(), N, 0.0, C_blas.data(), N);
 
-    std::cout << "  [2/2] OpenBLAS cblas_dgemm (" << num_threads << " threads, 10 runs)...\n";
+    std::cout << "  [2/2] OpenBLAS cblas_dgemm (" << num_threads
+              << " threads, " << NUM_RUNS << " runs)...\n";
     for (int r = 0; r < NUM_RUNS; ++r) {
         std::fill(C_blas.begin(), C_blas.end(), 0.0);
         auto t0 = std::chrono::high_resolution_clock::now();
@@ -115,13 +120,15 @@ int main() {
     std::cout << "\n>>> Running SINGLE-THREADED (1 Thread)...\n";
 
     // Warmup: ensure L1/L2 cache population and single-core frequency ramp
-    multiplyTiledAVX256_2DReg_KernelPadded(A_pad.data(), B_pad.data(), C_2d.data(), M_pad, N_pad, K_pad);
+    multiplyTiledAVX256_2DReg_KernelPadded(
+        A_pad.data(), B_pad.data(), C_2d.data(), M_pad, N_pad, K_pad);
 
-    std::cout << "  [1/2] 2D Register-Tiled Kernel (1 core, 10 runs)...\n";
+    std::cout << "  [1/2] 2D Register-Tiled Kernel (1 core, " << NUM_RUNS << " runs)...\n";
     for (int r = 0; r < NUM_RUNS; ++r) {
         std::fill(C_2d.begin(), C_2d.end(), 0.0);
         auto t0 = std::chrono::high_resolution_clock::now();
-        multiplyTiledAVX256_2DReg_KernelPadded(A_pad.data(), B_pad.data(), C_2d.data(), M_pad, N_pad, K_pad);
+        multiplyTiledAVX256_2DReg_KernelPadded(
+            A_pad.data(), B_pad.data(), C_2d.data(), M_pad, N_pad, K_pad);
         auto t1 = std::chrono::high_resolution_clock::now();
         times_2d_1c[r] = std::chrono::duration<double>(t1 - t0).count();
         std::cout << "    Run " << (r + 1) << ": " << times_2d_1c[r] * 1000.0 << " ms  ("
@@ -133,7 +140,7 @@ int main() {
     cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
                 M, N, K, 1.0, A_raw.data(), K, B_raw.data(), N, 0.0, C_blas.data(), N);
 
-    std::cout << "  [2/2] OpenBLAS cblas_dgemm (1 thread, 10 runs)...\n";
+    std::cout << "  [2/2] OpenBLAS cblas_dgemm (1 thread, " << NUM_RUNS << " runs)...\n";
     for (int r = 0; r < NUM_RUNS; ++r) {
         std::fill(C_blas.begin(), C_blas.end(), 0.0);
         auto t0 = std::chrono::high_resolution_clock::now();
@@ -159,7 +166,7 @@ int main() {
     double med_blas_1c = median(times_blas_1c);
 
     std::cout << "\n========================================================================\n";
-    std::cout << " FINAL RESULTS SUMMARY (10-run Median)\n";
+    std::cout << " FINAL RESULTS SUMMARY (" << NUM_RUNS << "-run Median)\n";
     std::cout << "========================================================================\n\n";
 
     std::cout << "1. MULTI-THREADED (" << num_threads << " Threads):\n";
@@ -179,8 +186,10 @@ int main() {
     std::cout << "   - Verification:           " << (ok_1c ? "PASSED" : "FAILED") << "\n\n";
 
     std::cout << "3. THREADING EFFICIENCY:\n";
-    std::cout << "   - Custom 2D Kernel Scaling: " << med_2d_1c / med_2d_omp << "x (1 -> " << num_threads << " threads)\n";
-    std::cout << "   - OpenBLAS Scaling:         " << med_blas_1c / med_blas_omp << "x (1 -> " << num_threads << " threads)\n";
+    std::cout << "   - Custom 2D Kernel Scaling: " << med_2d_1c / med_2d_omp
+              << "x (1 -> " << num_threads << " threads)\n";
+    std::cout << "   - OpenBLAS Scaling:         " << med_blas_1c / med_blas_omp
+              << "x (1 -> " << num_threads << " threads)\n";
     std::cout << "========================================================================\n";
 
     if (!ok_omp || !ok_1c) {
@@ -189,7 +198,8 @@ int main() {
             std::cerr << "  - Multi-threaded kernel output differs from cblas_dgemm (tol: 1e-6).\n";
         }
         if (!ok_1c) {
-            std::cerr << "  - Single-threaded kernel output differs from cblas_dgemm (tol: 1e-6).\n";
+            std::cerr << "  - Single-threaded kernel output differs from cblas_dgemm"
+                      << " (tol: 1e-6).\n";
         }
         return 1;
     }
